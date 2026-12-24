@@ -1,0 +1,22 @@
+# Tests this repository's own code, and nothing else. GitHub allows Actions only
+# for developing and testing the software: updating the articles runs elsewhere
+# (docs/scheduling.md). t/repository.t holds this rule.
+name: Test
+on:
+  pull_request:
+  push:
+    branches: [main]
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: shellcheck scripts/*.sh
+      - run: node --check src/page/app.js
+      - run: prove --timer -j4 t/

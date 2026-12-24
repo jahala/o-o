@@ -1,0 +1,28 @@
+#!/usr/bin/env perl
+# A stand-in for the real agent. It costs nothing and does what FAKE says, in
+# order, one word per call: good, bad, slow, image, over-budget, error, crash.
+use strict; use warnings;
+# The real `claude -p` reads its input when that is not a terminal.
+my $input = do { local $/; <STDIN> };
+if ($ENV{FAKE_LOG}) { open my $log, '>>', $ENV{FAKE_LOG}; print {$log} join("\x1f", $ENV{PWD}, length($input // ''), @ARGV), "\x1e" }
+
+sub spew { my ($name, $text) = @_; open my $out, '>', $name or die; print {$out} $text; close $out }
+sub reply { print qq({"type":"result","subtype":"$_[0]","is_error":$_[1],"result":"$_[2]","session_id":"s-1","total_cost_usd":0.25,"modelUsage":{"small":{"costUSD":0.05},"big":{"costUSD":0.2}}}\n); exit $_[3] }
+
+my $resumed = grep { $_ eq '--resume' } @ARGV;
+my @plan = split ' ', $ENV{FAKE} || 'good';
+my $step = $resumed ? $plan[1] || 'good' : $plan[0];
+if ($step eq 'slow') { spew('pid', $$); exec 'sleep', 20 }
+crash() if $step eq 'crash';
+sub crash { print "Segmentation fault\n"; exit 139 }
+reply('success', 'true', 'Not logged in', 1) if $step eq 'error';
+reply('error_max_budget_usd', 'true', '', 1) if $step eq 'over-budget';
+
+my $references = $step eq 'bad' ? '' : '<li><a href="https://example.com/1">One</a></li>';
+my $picture = $step eq 'image' ? '<figure><img src="chart.svg" alt="Chart"></figure><figure><img src="http://localhost/x.png" alt="No"></figure>' : '';
+spew('chart.svg', '<svg xmlns="http://www.w3.org/2000/svg"></svg>') if $picture;
+spew('article.html', "<h2>Overview</h2>\n<p>Fresh news [s1].</p>$picture\n<h2>Key Details</h2>\n<p>x</p>\n<h2>Recent Developments</h2>\n<p>y</p>\n<h2 id=\"references\">References</h2>\n<ol>$references</ol>\n");
+spew('sources.json', '{"sources":[{"url":"https://example.com/1","title":"One"}],"facts":["f"]}');
+spew('summary.txt', "Added fresh news.\n");
+system 'bash', '-c', $ENV{FAKE_MEANWHILE} if $ENV{FAKE_MEANWHILE};
+reply('success', 'false', 'done', 0);

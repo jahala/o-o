@@ -12,7 +12,7 @@ bash  article.o-o.html   # update it
 
 No build step, no server, no database. The file *is* the app.
 
-Every `.o-o.html` is a polyglot — valid HTML *and* valid bash. The browser renders a formatted article with TOC, citations, and embedded images. Bash reads an embedded update contract, launches an LLM research agent, and the agent edits the article in-place with fresh information from the web.
+Every `.o-o.html` is a polyglot: valid HTML *and* valid bash. The browser renders a formatted article with contents, citations and embedded images. Bash starts the program inside the file, which sends an LLM research agent to the web, checks what it brings back, and saves the new version.
 
 ## Quick Start
 
@@ -30,38 +30,27 @@ bash example/index.o-o.html --update-all
 ## How It Works
 
 ```
-┌─────────────────────────────────────────┐
-│  Shell preamble (hidden from browser    │  ← bash reads this
-│  via : << 'OO_HTML' heredoc)            │
-├── <!-- OO:CSS:START/END --> ────────────┤
-│  Unified CSS (article + index styles)   │  ← browser renders this
-├─────────────────────────────────────────┤
-│  HTML: header, article content          │
-│  Manifest JSON                          │
-├── <!-- OO:JS:START/END --> ─────────────┤
-│  Unified JS (TOC, citations, search)    │
-├─────────────────────────────────────────┤
-│  Contract JSON                          │
-├── window.stop() ────────────────────────┤
-│  Machine-readable zone                  │  ← agent reads this
-│  (source cache, changelog)              │
-├── OO_HTML ──────────────────────────────┤
-├── # OO:SHELL:START/END ─────────────────┤
-│  Unified shell (template, sync, index,  │  ← bash runs this
-│  update, arg parsing, agent dispatch)   │
-└─────────────────────────────────────────┘
+┌──────────────────────────────────────────┐
+│  </./dev/null  : << 'OO_HTML'  >         │  ← a comment to the browser,
+├──────────────────────────────────────────┤    skipped text to bash
+│  HTML page: styles, script, article      │  ← the browser shows this
+│  JSON: meta, contract, sources,          │  ← the program reads this
+│        changelog                         │
+├── <!--  OO_HTML ─────────────────────────┤
+│  exec perl -x "$0" "$@"                  │  ← bash runs this
+│  The program: update, index, sync        │    (a comment to the browser)
+└── --> ───────────────────────────────────┘
 ```
-
-Every file carries the complete toolset. Shared sections (CSS, JS, shell) are wrapped in `OO:` markers so they can be replaced programmatically across all files with `--sync`.
 
 When you run `bash file.o-o.html`:
 
-1. The shell preamble hides the HTML via a heredoc
-2. The shell code at the bottom parses flags and extracts the budget
-3. It launches `claude -p` with a minimal prompt: *read the file yourself*
-4. The agent reads the embedded contract, searches the web, and edits the article in-place
+1. The program checks whether the document is due. If not, it stops, and nothing is spent.
+2. It copies the article, its pictures and its sources to a temporary folder.
+3. Claude works in that folder. It can search the web and edit those copies. It has no shell and cannot reach your other files or settings.
+4. The program checks the result: required sections, citations, links, no scripts. If something is wrong, the agent gets one chance to fix it.
+5. The program embeds new pictures, raises the version, writes the changelog with the cost, and saves the document in one step.
 
-The agent never receives the whole file as prompt context — it reads the file itself and surgically modifies the `<article>`, manifest, source cache, and changelog.
+If any step fails, your document stays exactly as it was. The details are in [docs/architecture.md](docs/architecture.md).
 
 ## The Update Contract
 
@@ -70,19 +59,29 @@ Each document embeds a JSON contract that controls the agent:
 ```json
 {
   "identity": { "subject": "...", "scope": "...", "audience": "...", "tone": "..." },
+  "guidance": ["Extra instructions for this document only (optional)"],
   "research": { "intents": ["..."], "required_sections": ["..."], "source_policy": {...} },
-  "budget":   { "max_cost_usd": 0.50 },
-  "images":   { "allow": true, "max_per_article": 8, "resize_max_px": 800 }
+  "budget":   { "max_cost_usd": 3 },
+  "images":   { "allow": true, "max_per_article": 8, "max_file_kb": 150, "resize_max_px": 800 }
 }
 ```
 
-The manifest tracks update frequency — `"update_every_days": 7` means the file self-checks and won't spend money if it was updated less than 7 days ago. Use `--force` to override.
+Change it from the command line:
 
-Click the **version badge** in any document's header to inspect its contract in-browser.
+```bash
+bash document.o-o.html --show                              # See the contract
+bash document.o-o.html --set scope "US market analysis"    # Also: subject, audience, tone, budget, update_every_days
+bash document.o-o.html --add intent "quarterly earnings"   # Or: --add section "Outlook"
+bash document.o-o.html --remove intent "old search"
+```
+
+A document is due when `update_every_days` have passed since its last update. Until then, running it costs nothing. Use `--force` to update anyway.
+
+Click **Version** in a document's header to see its contract in the browser.
 
 ## Index / Library Manager
 
-Any file named `index*.o-o.html` automatically becomes a library manager — a browsable card-grid and management CLI:
+`index.o-o.html` manages the documents in its folder. It is a page of cards to browse and a set of commands. To start your own library, copy it to an empty folder and run it.
 
 ```bash
 bash index.o-o.html                                    # Rebuild index
@@ -97,30 +96,22 @@ bash index.o-o.html --update-all --force               # Force update all
 ```
 bash document.o-o.html [OPTIONS]
 
-  --sync SECTION  Sync shared code to all sibling files (css, js, shell, all)
-  --agent NAME    Agent backend (default: claude)
-  --model NAME    Override model (e.g. opus, sonnet, haiku)
+  --model NAME    Use a specific model (e.g. opus, sonnet, haiku)
+  --agent NAME    Agent to use (default: claude)
   --force         Update even if not due yet
+  --sync          Give every document in the folder this file's styles and code
   --help, -h      Show help
 ```
 
-## Sync
-
-All `.o-o.html` files share the same CSS, JS, and shell code. Edit any file, then propagate:
-
-```bash
-bash any-file.o-o.html --sync all       # Sync CSS, JS, and shell to siblings
-bash any-file.o-o.html --sync css       # Sync just CSS
-```
-
-Drop an `oo.css` file in the same directory to add custom styles (theming, dark mode). It gets injected automatically during `--sync css`.
+To add your own styles, put an `oo.css` file in the folder and run `--sync`.
 
 ## Requirements
 
-- **bash 3.2+** (ships with macOS) or any modern Linux bash
+- **bash** and **Perl 5.14+**, both part of macOS and most Linux systems
 - **[Claude Code CLI](https://docs.anthropic.com/en/docs/claude-code)** (`claude` command)
+- **curl** for pictures, and on Linux **ImageMagick** to shrink large ones
 
-No Python, Node, jq, or GNU coreutils. Portable across macOS and Linux.
+No Python, Node or jq.
 
 ## Ideas
 
@@ -131,15 +122,21 @@ No Python, Node, jq, or GNU coreutils. Portable across macOS and Linux.
 - A weekly team briefing that writes itself
 - A personal wiki that keeps itself current
 
+## On a Schedule
+
+Your own computer can keep a library current with cron or launchd, and open a pull request for you to review. See [docs/scheduling.md](docs/scheduling.md).
+
 ## On the Roadmap
 
-- **`cron` + o-o** — fully hands-off updates on a schedule (`0 6 * * 1 bash ~/docs/*.o-o.html`)
-- **GitHub Actions** — auto-update docs in a repo, commit the diff, open a PR with the changelog
-- **Diff viewer** — visual side-by-side showing exactly what changed between versions
+- **Diff viewer**: visual side-by-side showing exactly what changed between versions
 
 ## Cost
 
-Each update costs **$0.50–$3.00** depending on scope and model. The budget is embedded in the contract — set it once, forget it.
+The eight example documents cost **$1.13 to $2.97** each to update with Opus in November 2026. A new document has a budget of $3, which `--set budget` changes. The changelog inside each document records what every update cost.
+
+## Development
+
+The code is in `src/`, and `perl scripts/build.pl` puts it into the documents in `example/`. Run the tests with `prove -j4 t/`; they cost nothing.
 
 ## Support
 

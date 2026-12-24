@@ -2,4 +2,6 @@
 *.log
 .env
 .env.*
-docs/
+.playwright-mcp/
+# Audits hold unpublished findings.
+docs/reviews/
